@@ -235,6 +235,14 @@ async function deleteDocRemote(docId, storagePath) {
   } catch(e) { return false; }
 }
 
+function reintegroAuto(ff){
+  if(!ff||!/^\d{4}-\d{2}-\d{2}$/.test(ff))return '';
+  var p=ff.split('-'),d=new Date(+p[0],+p[1]-1,+p[2]+1);
+  if(d.getDay()===0)d.setDate(d.getDate()+1); // domingo -> lunes
+  var m=d.getMonth()+1,day=d.getDate();
+  return d.getFullYear()+'-'+(m<10?'0':'')+m+'-'+(day<10?'0':'')+day;
+}
+
 // ===== ADJUNTAR EN LOTE: empareja archivos con documentos sin archivo =====
 function normNombreArchivo(n){
   return String(n||'').toLowerCase().replace(/\s*\(\d+\)(?=\.[^.]+$)/,'').replace(/\s+/g,' ').trim();
@@ -281,7 +289,8 @@ async function getVacacionesRemote() {
         motivo: row.motivo,
         obs: row.obs,
         estado: row.estado,
-        anio: row.anio
+        anio: row.anio,
+        reintegro: row.fecha_reintegro||''
       });
     });
     return m;
@@ -303,7 +312,9 @@ async function saveVacacionRemote(empId, vac) {
     };
     payload.anio = (vac.anio && String(vac.anio)!==String(vac.fechaInicio||'').slice(0,4)) ? parseInt(vac.anio) : null;
     if (vac.id) payload.id = vac.id;
+    payload.fecha_reintegro = vac.reintegro||null;
     var r = await sb.from('vacaciones').upsert([payload], {onConflict: 'id'});
+    if (r.error && /fecha_reintegro/i.test(r.error.message||'')) { delete payload.fecha_reintegro; r = await sb.from('vacaciones').upsert([payload], {onConflict: 'id'}); }
     if (r.error) { console.error(r.error); window.__vacErr=(r.error.message||JSON.stringify(r.error)); return false; }
     window.__vacErr='';
     return true;
@@ -483,7 +494,7 @@ function App(){
   const [confirmDel,setConfirmDel]=useState(null);
   const [showVacList,setShowVacList]=useState(true);
   const [detTab,setDetTab]=useState('info'); // 'info' | 'docs' | 'vacaciones'
-  const [nvac,setNvac]=useState({tipo:'Vacaciones',fechaInicio:'',fechaFin:'',dias:'',horas:'',motivo:'',obs:'',anio:''});
+  const [nvac,setNvac]=useState({tipo:'Vacaciones',fechaInicio:'',fechaFin:'',dias:'',horas:'',reintegro:'',motivo:'',obs:'',anio:''});
   const [smsg,setSmsg]=useState('');
   const [bq,setBq]=useState('');
   const [res,setRes]=useState([]);
@@ -573,7 +584,7 @@ function App(){
   }
 
   function startEdit(v){
-    setNvac({tipo:v.tipo,fechaInicio:v.fechaInicio||'',fechaFin:v.fechaFin||'',dias:v.tipo==='Permiso por horas'?'':String(v.dias||''),horas:v.tipo==='Permiso por horas'?String(Math.round(parseFloat(v.dias)*8*100)/100):'',motivo:v.motivo||'',obs:v.obs||'',anio:v.anio?String(v.anio):''});
+    setNvac({tipo:v.tipo,fechaInicio:v.fechaInicio||'',fechaFin:v.fechaFin||'',dias:v.tipo==='Permiso por horas'?'':String(v.dias||''),horas:v.tipo==='Permiso por horas'?String(Math.round(parseFloat(v.dias)*8*100)/100):'',reintegro:v.reintegro||'',motivo:v.motivo||'',obs:v.obs||'',anio:v.anio?String(v.anio):''});
     setEditId(v.id);
     setTimeout(()=>{const el=document.getElementById('form-vac');if(el)el.scrollIntoView({behavior:'smooth',block:'center'});},50);
   }
@@ -588,13 +599,13 @@ function App(){
     const excede=porHoras&&hrs>3; // política: hasta 3 h es permiso; más de 3 h se carga a vacaciones
     const dias=excede?(hrs<=4?0.5:1):(porHoras?Math.round(hrs/8*1000)/1000:(nvac.dias||calcDias(nvac.fechaInicio,nvac.fechaFin)));
     const motivoFinal=excede?('Permiso de '+hrs+' h (excede 3 h)'+(nvac.motivo?' · '+nvac.motivo:'')):nvac.motivo;
-    const newV={id:editId||Date.now(),tipo:excede?'Vacaciones':nvac.tipo,fechaInicio:nvac.fechaInicio,fechaFin:porHoras?nvac.fechaInicio:nvac.fechaFin,dias:dias,motivo:motivoFinal,obs:nvac.obs,estado:'Aprobado',anio:nvac.anio?parseInt(nvac.anio):null};
+    const newV={id:editId||Date.now(),tipo:excede?'Vacaciones':nvac.tipo,fechaInicio:nvac.fechaInicio,fechaFin:porHoras?nvac.fechaInicio:nvac.fechaFin,dias:dias,motivo:motivoFinal,obs:nvac.obs,estado:'Aprobado',anio:nvac.anio?parseInt(nvac.anio):null,reintegro:porHoras?'':(nvac.reintegro||reintegroAuto(nvac.fechaFin))};
     const lista=editId?(vacaciones[empId]||[]).map(x=>x.id===editId?newV:x):[...(vacaciones[empId]||[]),newV];
     setVacaciones(v=>({...v,[empId]:lista}));
     if(sb){const ok=await saveVacacionRemote(empId,newV);if(!ok){alert('ATENCIÓN: se registró solo en esta PC y NO se guardó en la nube.\nMotivo: '+(window.__vacErr||'desconocido')+'\n\nProbablemente falta crear/ajustar la tabla vacaciones en Supabase.');return;}}
     const eraEdit=!!editId;
     setEditId(null);
-    setNvac({tipo:'Vacaciones',fechaInicio:'',fechaFin:'',dias:'',horas:'',motivo:'',obs:'',anio:''});
+    setNvac({tipo:'Vacaciones',fechaInicio:'',fechaFin:'',dias:'',horas:'',reintegro:'',motivo:'',obs:'',anio:''});
     showSav(eraEdit?'Registro modificado ✓':excede?('Más de 3 h: se cargó '+dias+' día(s) a vacaciones ✓'):'Vacación registrada ✓');
   }
 
@@ -702,7 +713,7 @@ function App(){
     <table style="margin-top:-1px">
       <colgroup><col style="width:33.33%"><col style="width:33.33%"><col style="width:33.34%"></colgroup>
       <tr><td class="l" style="text-align:center">Desde</td><td class="l" style="text-align:center">Hasta</td><td class="l" style="text-align:center">Reintegro</td></tr>
-      <tr><td style="text-align:center;height:34px" class="big">${esc(fi)}</td><td style="text-align:center" class="big">${esc(ff)}</td><td style="text-align:center">&nbsp;</td></tr>
+      <tr><td style="text-align:center;height:34px" class="big">${esc(fi)}</td><td style="text-align:center" class="big">${esc(ff)}</td><td style="text-align:center" class="big">${vac.tipo==='Permiso por horas'?'&nbsp;':esc(fmt(vac.reintegro||reintegroAuto(String(vac.fechaFin||''))))}</td></tr>
     </table>
 
     <div class="sec">ACTIVIDADES PENDIENTES A TENER EN CUENTA DURANTE SU AUSENCIA</div>
@@ -1175,7 +1186,7 @@ function App(){
               <div style={{flex:1}}>
                 <div style={{fontWeight:700,fontSize:13,color:'#1a4d3e'}}>{v.tipo}</div>
                 <div style={{fontSize:12,color:'#555',marginTop:2}}>
-                  {v.tipo==='Permiso por horas'?v.fechaInicio:(v.fechaInicio+' → '+v.fechaFin)} &nbsp;·&nbsp; <strong>{v.tipo==='Permiso por horas'?(Math.round(parseFloat(v.dias)*8*100)/100+' hora(s)'):(v.dias+' día(s)')}</strong>{v.anio?<span style={{color:'#0e3f5e'}}> &nbsp;·&nbsp; descuenta del {v.anio}</span>:null}
+                  {v.tipo==='Permiso por horas'?v.fechaInicio:(v.fechaInicio+' → '+v.fechaFin)}{v.tipo!=='Permiso por horas'&&(v.reintegro||reintegroAuto(v.fechaFin))?<span> &nbsp;·&nbsp; reintegro {v.reintegro||reintegroAuto(v.fechaFin)}</span>:null} &nbsp;·&nbsp; <strong>{v.tipo==='Permiso por horas'?(Math.round(parseFloat(v.dias)*8*100)/100+' hora(s)'):(v.dias+' día(s)')}</strong>{v.anio?<span style={{color:'#0e3f5e'}}> &nbsp;·&nbsp; descuenta del {v.anio}</span>:null}
                   {v.motivo&&<span> &nbsp;·&nbsp; {v.motivo}</span>}
                 </div>
                 {v.obs&&<div style={{fontSize:11,color:'#888',marginTop:2}}>📝 {v.obs}</div>}
@@ -1212,14 +1223,18 @@ function App(){
                 <label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Fecha fin</label>
                 <input type="date" value={nvac.fechaFin} onChange={e=>setNvac(n=>({...n,fechaFin:e.target.value}))} style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}/>
               </div>
+              {nvac.tipo!=='Permiso por horas'&&<div>
+                <label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Se reincorpora el</label>
+                <input type="date" value={nvac.reintegro||reintegroAuto(nvac.fechaFin)} onChange={e=>setNvac(n=>({...n,reintegro:e.target.value}))} style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}/>
+              </div>}
               <div>
                 {nvac.tipo==='Permiso por horas'
                   ?<><label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Horas</label>
                     <input type="number" min="0" step="0.5" placeholder="Ej. 2" value={nvac.horas} onChange={e=>setNvac(n=>({...n,horas:e.target.value}))} style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}/>
                     {parseFloat(nvac.horas)>0&&<div style={{fontSize:10,marginTop:3,fontWeight:700,color:parseFloat(nvac.horas)>3?'#b85c3a':'#2a7a62'}}>{parseFloat(nvac.horas)>3?('Excede 3 h → se descuenta '+(parseFloat(nvac.horas)<=4?'medio día':'1 día')+' de vacaciones'):'Hasta 3 h: no descuenta vacaciones'}</div>}</>
                   :null}
-                {nvac.tipo!=='Permiso por horas'&&<label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Días (0.5 = medio día)</label>}
-                {nvac.tipo!=='Permiso por horas'&&<input type="number" min="0" step="0.5" placeholder="Auto" value={nvac.dias} onChange={e=>setNvac(n=>({...n,dias:e.target.value}))} style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}/>}
+                {nvac.tipo!=='Permiso por horas'&&<label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Días (auto · 0.5 = medio día)</label>}
+                {nvac.tipo!=='Permiso por horas'&&<input type="number" min="0" step="0.5" placeholder="Auto" value={nvac.dias!==''?nvac.dias:(calcDias(nvac.fechaInicio,nvac.fechaFin)||'')} onChange={e=>setNvac(n=>({...n,dias:e.target.value}))} style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}/>}
               </div>
               <div>
                 <label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Descuenta del año</label>
@@ -1239,7 +1254,7 @@ function App(){
             </div>
             <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
               <button onClick={()=>addVacacion(emp.id)} style={{background:'#a8d9cc',color:'#1a4d3e',fontWeight:700,padding:'8px 18px',borderRadius:7,border:'none',cursor:'pointer',fontSize:13}}>{editId?'Guardar cambios':'Registrar'}</button>
-              {editId&&<button onClick={()=>{setEditId(null);setNvac({tipo:'Vacaciones',fechaInicio:'',fechaFin:'',dias:'',horas:'',motivo:'',obs:'',anio:''});}} style={{background:'#eee',color:'#555',fontWeight:700,padding:'8px 18px',borderRadius:7,border:'none',cursor:'pointer',fontSize:13}}>Cancelar</button>}
+              {editId&&<button onClick={()=>{setEditId(null);setNvac({tipo:'Vacaciones',fechaInicio:'',fechaFin:'',dias:'',horas:'',reintegro:'',motivo:'',obs:'',anio:''});}} style={{background:'#eee',color:'#555',fontWeight:700,padding:'8px 18px',borderRadius:7,border:'none',cursor:'pointer',fontSize:13}}>Cancelar</button>}
               <button onClick={()=>imprimirSolicitud(emp,nvac.tipo==='Permiso por horas'?{...nvac,fechaFin:nvac.fechaInicio,dias:(parseFloat(nvac.horas)||0)/8}:{...nvac,dias:nvac.dias||calcDias(nvac.fechaInicio,nvac.fechaFin)||''})} style={{background:'#f5c4b0',color:'#7a3520',fontWeight:700,padding:'8px 18px',borderRadius:7,border:'none',cursor:'pointer',fontSize:13}}>🖨️ Imprimir solicitud</button>
             </div>
           </div>
