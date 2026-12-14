@@ -235,6 +235,34 @@ async function deleteDocRemote(docId, storagePath) {
   } catch(e) { return false; }
 }
 
+// ===== ADJUNTAR EN LOTE: empareja archivos con documentos sin archivo =====
+function normNombreArchivo(n){
+  return String(n||'').toLowerCase().replace(/\s*\(\d+\)(?=\.[^.]+$)/,'').replace(/\s+/g,' ').trim();
+}
+function matchLote(files, docsMap){
+  // docsMap: {empId:[doc]}; solo docs sin archivo (sin storage_path y sin ok)
+  var pend=[];
+  Object.keys(docsMap||{}).forEach(function(empId){
+    (docsMap[empId]||[]).forEach(function(d){
+      if(!d.storage_path && !d.ok) pend.push({empId:empId, doc:d, usado:false});
+    });
+  });
+  var asign=[], sinMatch=[];
+  files.forEach(function(f){
+    var nf=normNombreArchivo(f.name);
+    var kb=Math.round(f.size/1024);
+    var cands=pend.filter(function(x){
+      return !x.usado && (normNombreArchivo(x.doc.nombre)===nf || normNombreArchivo(x.doc.archivoNombre)===nf);
+    });
+    if(!cands.length){ sinMatch.push(f.name); return; }
+    var exacto=cands.filter(function(x){ var t=parseInt(String(x.doc.tam||'').replace(/[^0-9]/g,''),10); return !isNaN(t) && Math.abs(t-kb)<=2; });
+    var el=(exacto.length?exacto:cands)[0];
+    el.usado=true;
+    asign.push({file:f, empId:el.empId, docId:el.doc.id});
+  });
+  return {asignados:asign, sinMatch:sinMatch, pendientes:pend.filter(function(x){return !x.usado;}).length};
+}
+
 // ===== VACACIONES REMOTE =====
 async function getVacacionesRemote() {
   if (!sb) return {};
@@ -454,7 +482,7 @@ function App(){
   const [confirmDel,setConfirmDel]=useState(null);
   const [showVacList,setShowVacList]=useState(true);
   const [detTab,setDetTab]=useState('info'); // 'info' | 'docs' | 'vacaciones'
-  const [nvac,setNvac]=useState({tipo:'Vacaciones',fechaInicio:'',fechaFin:'',dias:'',motivo:'',obs:'',anio:''});
+  const [nvac,setNvac]=useState({tipo:'Vacaciones',fechaInicio:'',fechaFin:'',dias:'',horas:'',motivo:'',obs:'',anio:''});
   const [smsg,setSmsg]=useState('');
   const [bq,setBq]=useState('');
   const [res,setRes]=useState([]);
@@ -544,13 +572,17 @@ function App(){
   }
 
   async function addVacacion(empId){
-    if(!nvac.fechaInicio||!nvac.fechaFin){alert('Ingresa fecha de inicio y fin');return;}
-    const dias=nvac.dias||calcDias(nvac.fechaInicio,nvac.fechaFin);
-    const newV={id:Date.now(),tipo:nvac.tipo,fechaInicio:nvac.fechaInicio,fechaFin:nvac.fechaFin,dias:dias,motivo:nvac.motivo,obs:nvac.obs,estado:'Aprobado',anio:nvac.anio?parseInt(nvac.anio):null};
+    const porHoras=nvac.tipo==='Permiso por horas';
+    if(porHoras){
+      if(!nvac.fechaInicio){alert('Ingresa la fecha del permiso');return;}
+      if(!(parseFloat(nvac.horas)>0)){alert('Ingresa cuántas horas');return;}
+    } else if(!nvac.fechaInicio||!nvac.fechaFin){alert('Ingresa fecha de inicio y fin');return;}
+    const dias=porHoras?Math.round(parseFloat(nvac.horas)/8*1000)/1000:(nvac.dias||calcDias(nvac.fechaInicio,nvac.fechaFin));
+    const newV={id:Date.now(),tipo:nvac.tipo,fechaInicio:nvac.fechaInicio,fechaFin:porHoras?nvac.fechaInicio:nvac.fechaFin,dias:dias,motivo:nvac.motivo,obs:nvac.obs,estado:'Aprobado',anio:nvac.anio?parseInt(nvac.anio):null};
     const lista=[...(vacaciones[empId]||[]),newV];
     setVacaciones(v=>({...v,[empId]:lista}));
     if(sb){const ok=await saveVacacionRemote(empId,newV);if(!ok){alert('ATENCIÓN: se registró solo en esta PC y NO se guardó en la nube.\nMotivo: '+(window.__vacErr||'desconocido')+'\n\nProbablemente falta crear/ajustar la tabla vacaciones en Supabase.');return;}}
-    setNvac({tipo:'Vacaciones',fechaInicio:'',fechaFin:'',dias:'',motivo:'',obs:'',anio:''});
+    setNvac({tipo:'Vacaciones',fechaInicio:'',fechaFin:'',dias:'',horas:'',motivo:'',obs:'',anio:''});
     showSav('Vacación registrada ✓');
   }
 
@@ -771,6 +803,44 @@ function App(){
     showSav();
   }
 
+  async function adjuntarLote(fileList){
+    const files=Array.from(fileList||[]);
+    if(!files.length||!sb)return;
+    const r=matchLote(files,docs);
+    if(!r.asignados.length){
+      alert('Ningún archivo coincide con documentos pendientes.\nLos nombres de los PDF deben ser iguales a los nombres que aparecen en la ficha.\nArchivos sin coincidencia: '+r.sinMatch.slice(0,10).join(', '));
+      return;
+    }
+    if(!confirm('Se encontraron '+r.asignados.length+' archivos que coinciden con documentos pendientes'+(r.sinMatch.length?(' ('+r.sinMatch.length+' sin coincidencia)'):'')+'.\n¿Subirlos ahora a la nube?'))return;
+    let mapa={...docs}; let ok=0, fail=0; const fallidos=[];
+    for(let i=0;i<r.asignados.length;i++){
+      const a=r.asignados[i];
+      setMigrMsg('Subiendo '+(i+1)+' de '+r.asignados.length+': '+a.file.name);
+      const path=await uploadDocFile(a.empId,a.file)||'';
+      if(!path){fail++;fallidos.push(a.file.name);continue;}
+      mapa={...mapa,[a.empId]:(mapa[a.empId]||[]).map(d=>d.id===a.docId?{...d,storage_path:path,ok:true,archivoNombre:a.file.name,tam:Math.round(a.file.size/1024)+'KB'}:d)};
+      const upd=(mapa[a.empId]||[]).find(d=>d.id===a.docId);
+      if(upd) await saveDocRemote(a.empId,upd);
+      ok++;
+    }
+    await saveD(mapa);
+    setMigrMsg((fail?'⚠️ ':'✅ ')+ok+' archivos subidos'+(fail?(', '+fail+' fallaron: '+fallidos.slice(0,5).join(', ')):'')+(r.sinMatch.length?(' · '+r.sinMatch.length+' sin coincidencia'):'')+(r.pendientes?(' · quedan '+r.pendientes+' documentos sin archivo'):''));
+    setTimeout(()=>setMigrMsg(''),20000);
+  }
+
+  async function adjuntarADoc(file,eid,docId){
+    if(!file||!sb)return;
+    setSyncMsg('Subiendo archivo...');
+    const storagePath=await uploadDocFile(eid,file)||'';
+    setSyncMsg('');
+    if(!storagePath){alert('No se pudo subir el archivo. Revisa la conexión e inténtalo de nuevo.');return;}
+    const lista=(docs[eid]||[]).map(d=>d.id===docId?{...d,storage_path:storagePath,ok:true,archivoNombre:file.name,tam:Math.round(file.size/1024)+'KB'}:d);
+    await saveD({...docs,[eid]:lista});
+    const upd=lista.find(d=>d.id===docId);
+    if(upd) await saveDocRemote(eid,upd);
+    showSav('Archivo adjuntado ✓');
+  }
+
   async function openDoc(doc){
     if(doc.storage_path&&sb){
       const url=await getDocUrl(doc.storage_path);
@@ -915,6 +985,10 @@ function App(){
         <label className="tab" style={{cursor:'pointer',background:'#e8f4fd',color:'#0e3f5e'}} title="Migrar PDFs del backup a la nube">
           📤 Migrar PDFs
           <input ref={migrRef} type="file" accept=".json" style={{display:'none'}} onChange={e=>e.target.files[0]&&handleMigrarBackup(e.target.files[0])}/>
+        </label>
+        <label className="tab" style={{cursor:'pointer',background:'#fff3c4',color:'#5a4a00'}} title="Selecciona todos los PDF de una carpeta: se unen solos a su documento por el nombre">
+          📎 Adjuntar PDFs en lote
+          <input type="file" multiple accept=".pdf,application/pdf" style={{display:'none'}} onChange={e=>{const fl=Array.from(e.target.files);e.target.value='';adjuntarLote(fl);}}/>
         </label>
         <button className="tab" onClick={()=>{}} title="Supabase conectado" style={{background:'#c0e8da',color:'#2a7a62'}}>
           🟢 Sync
@@ -1089,7 +1163,7 @@ function App(){
               <div style={{flex:1}}>
                 <div style={{fontWeight:700,fontSize:13,color:'#1a4d3e'}}>{v.tipo}</div>
                 <div style={{fontSize:12,color:'#555',marginTop:2}}>
-                  {v.fechaInicio} → {v.fechaFin} &nbsp;·&nbsp; <strong>{v.dias} día(s)</strong>{v.anio?<span style={{color:'#0e3f5e'}}> &nbsp;·&nbsp; descuenta del {v.anio}</span>:null}
+                  {v.tipo==='Permiso por horas'?v.fechaInicio:(v.fechaInicio+' → '+v.fechaFin)} &nbsp;·&nbsp; <strong>{v.tipo==='Permiso por horas'?(Math.round(parseFloat(v.dias)*8*100)/100+' hora(s)'):(v.dias+' día(s)')}</strong>{v.anio?<span style={{color:'#0e3f5e'}}> &nbsp;·&nbsp; descuenta del {v.anio}</span>:null}
                   {v.motivo&&<span> &nbsp;·&nbsp; {v.motivo}</span>}
                 </div>
                 {v.obs&&<div style={{fontSize:11,color:'#888',marginTop:2}}>📝 {v.obs}</div>}
@@ -1114,7 +1188,7 @@ function App(){
               <div>
                 <label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Tipo</label>
                 <select value={nvac.tipo} onChange={e=>setNvac(n=>({...n,tipo:e.target.value}))} style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}>
-                  {['Vacaciones','Permiso con goce','Permiso sin goce','Licencia médica','Día libre','Otro'].map(t=><option key={t}>{t}</option>)}
+                  {['Vacaciones','Permiso por horas','Permiso con goce','Permiso sin goce','Licencia médica','Día libre','Otro'].map(t=><option key={t}>{t}</option>)}
                 </select>
               </div>
               <div>
@@ -1126,8 +1200,12 @@ function App(){
                 <input type="date" value={nvac.fechaFin} onChange={e=>setNvac(n=>({...n,fechaFin:e.target.value}))} style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}/>
               </div>
               <div>
-                <label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Días (auto si vacío)</label>
-                <input type="number" min="0" placeholder="Auto" value={nvac.dias} onChange={e=>setNvac(n=>({...n,dias:e.target.value}))} style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}/>
+                {nvac.tipo==='Permiso por horas'
+                  ?<><label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Horas</label>
+                    <input type="number" min="0" step="0.5" placeholder="Ej. 2" value={nvac.horas} onChange={e=>setNvac(n=>({...n,horas:e.target.value}))} style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}/></>
+                  :null}
+                {nvac.tipo!=='Permiso por horas'&&<label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Días (0.5 = medio día)</label>}
+                {nvac.tipo!=='Permiso por horas'&&<input type="number" min="0" step="0.5" placeholder="Auto" value={nvac.dias} onChange={e=>setNvac(n=>({...n,dias:e.target.value}))} style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}/>}
               </div>
               <div>
                 <label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Descuenta del año</label>
@@ -1163,7 +1241,9 @@ function App(){
               <div style={{fontSize:11,color:'#999'}}>{doc.tipo} · {doc.fecha}{doc.tam?' · '+doc.tam:''}</div>
             </div>
             {(doc.storage_path||doc.ok)&&<button onClick={()=>openDoc(doc)} style={{background:'#e8f4fd',color:'#0e3f5e',border:'none',borderRadius:6,padding:'4px 10px',fontSize:12,cursor:'pointer'}}>Ver</button>}
-            {!doc.storage_path&&!doc.ok&&<span style={{fontSize:11,color:'#f0a888'}}>Solo en PC origen</span>}
+            {!doc.storage_path&&!doc.ok&&<label style={{background:'#fff3c4',color:'#5a4a00',border:'none',borderRadius:6,padding:'4px 10px',fontSize:12,cursor:sb?'pointer':'not-allowed',fontWeight:600}} title="El archivo no está en la nube. Selecciona el PDF original para adjuntarlo.">📎 Adjuntar archivo
+              {sb&&<input type="file" style={{display:'none'}} onChange={e=>{const f=e.target.files[0];e.target.value='';f&&adjuntarADoc(f,emp.id,doc.id);}}/>}
+            </label>}
             <button onClick={()=>delDoc(emp.id,doc.id)} style={{background:'none',border:'none',color:'#ccc',cursor:'pointer',fontSize:16}}>×</button>
           </div>)}
           <div style={{marginTop:12,display:'flex',gap:8,flexWrap:'wrap',alignItems:'flex-end'}}>
