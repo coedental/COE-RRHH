@@ -301,7 +301,7 @@ async function saveVacacionRemote(empId, vac) {
       obs: vac.obs||'',
       estado: vac.estado||'Aprobado'
     };
-    if (vac.anio && String(vac.anio)!==String(vac.fechaInicio||'').slice(0,4)) payload.anio = parseInt(vac.anio);
+    payload.anio = (vac.anio && String(vac.anio)!==String(vac.fechaInicio||'').slice(0,4)) ? parseInt(vac.anio) : null;
     if (vac.id) payload.id = vac.id;
     var r = await sb.from('vacaciones').upsert([payload], {onConflict: 'id'});
     if (r.error) { console.error(r.error); window.__vacErr=(r.error.message||JSON.stringify(r.error)); return false; }
@@ -479,6 +479,7 @@ function App(){
   const [nd,setNd]=useState({nombre:'',tipo:'Permiso de salida',fecha:''});
   const [vacaciones,setVacaciones]=useState({}); // {emp_id: [{id,tipo,fechaInicio,fechaFin,dias,motivo,estado,obs}]}
   const [vacYear,setVacYear]=useState(new Date().getFullYear());
+  const [editId,setEditId]=useState(null);
   const [confirmDel,setConfirmDel]=useState(null);
   const [showVacList,setShowVacList]=useState(true);
   const [detTab,setDetTab]=useState('info'); // 'info' | 'docs' | 'vacaciones'
@@ -571,6 +572,12 @@ function App(){
     try{localStorage.setItem(LS_DOCS,JSON.stringify(d));}catch(er){}
   }
 
+  function startEdit(v){
+    setNvac({tipo:v.tipo,fechaInicio:v.fechaInicio||'',fechaFin:v.fechaFin||'',dias:v.tipo==='Permiso por horas'?'':String(v.dias||''),horas:v.tipo==='Permiso por horas'?String(Math.round(parseFloat(v.dias)*8*100)/100):'',motivo:v.motivo||'',obs:v.obs||'',anio:v.anio?String(v.anio):''});
+    setEditId(v.id);
+    setTimeout(()=>{const el=document.getElementById('form-vac');if(el)el.scrollIntoView({behavior:'smooth',block:'center'});},50);
+  }
+
   async function addVacacion(empId){
     const porHoras=nvac.tipo==='Permiso por horas';
     if(porHoras){
@@ -581,12 +588,14 @@ function App(){
     const excede=porHoras&&hrs>3; // política: hasta 3 h es permiso; más de 3 h se carga a vacaciones
     const dias=excede?(hrs<=4?0.5:1):(porHoras?Math.round(hrs/8*1000)/1000:(nvac.dias||calcDias(nvac.fechaInicio,nvac.fechaFin)));
     const motivoFinal=excede?('Permiso de '+hrs+' h (excede 3 h)'+(nvac.motivo?' · '+nvac.motivo:'')):nvac.motivo;
-    const newV={id:Date.now(),tipo:excede?'Vacaciones':nvac.tipo,fechaInicio:nvac.fechaInicio,fechaFin:porHoras?nvac.fechaInicio:nvac.fechaFin,dias:dias,motivo:motivoFinal,obs:nvac.obs,estado:'Aprobado',anio:nvac.anio?parseInt(nvac.anio):null};
-    const lista=[...(vacaciones[empId]||[]),newV];
+    const newV={id:editId||Date.now(),tipo:excede?'Vacaciones':nvac.tipo,fechaInicio:nvac.fechaInicio,fechaFin:porHoras?nvac.fechaInicio:nvac.fechaFin,dias:dias,motivo:motivoFinal,obs:nvac.obs,estado:'Aprobado',anio:nvac.anio?parseInt(nvac.anio):null};
+    const lista=editId?(vacaciones[empId]||[]).map(x=>x.id===editId?newV:x):[...(vacaciones[empId]||[]),newV];
     setVacaciones(v=>({...v,[empId]:lista}));
     if(sb){const ok=await saveVacacionRemote(empId,newV);if(!ok){alert('ATENCIÓN: se registró solo en esta PC y NO se guardó en la nube.\nMotivo: '+(window.__vacErr||'desconocido')+'\n\nProbablemente falta crear/ajustar la tabla vacaciones en Supabase.');return;}}
+    const eraEdit=!!editId;
+    setEditId(null);
     setNvac({tipo:'Vacaciones',fechaInicio:'',fechaFin:'',dias:'',horas:'',motivo:'',obs:'',anio:''});
-    showSav(excede?('Más de 3 h: se cargó '+dias+' día(s) a vacaciones ✓'):'Vacación registrada ✓');
+    showSav(eraEdit?'Registro modificado ✓':excede?('Más de 3 h: se cargó '+dias+' día(s) a vacaciones ✓'):'Vacación registrada ✓');
   }
 
   async function setSaldo(empId){
@@ -1172,6 +1181,7 @@ function App(){
                 {v.obs&&<div style={{fontSize:11,color:'#888',marginTop:2}}>📝 {v.obs}</div>}
                 <div style={{fontSize:11,color:'#2a7a62',marginTop:2,fontWeight:600}}>{v.estado}</div>
               </div>
+              <button onClick={()=>startEdit(v)} style={{background:'#dbe9f7',color:'#0e3f5e',border:'none',borderRadius:7,padding:'6px 12px',fontSize:12,fontWeight:600,cursor:'pointer',whiteSpace:'nowrap'}}>✏️ Editar</button>
               <button onClick={()=>imprimirSolicitud(emp,v)} style={{background:'#f5c4b0',color:'#7a3520',border:'none',borderRadius:7,padding:'6px 12px',fontSize:12,fontWeight:600,cursor:'pointer',whiteSpace:'nowrap'}}>🖨️ Imprimir</button>
               {confirmDel===v.id
                 ?<div style={{display:'flex',gap:6,alignItems:'center'}}>
@@ -1186,7 +1196,7 @@ function App(){
 
           {/* Formulario nuevo registro */}
           <div style={{background:'#fff',border:'1.5px solid #ddd',borderRadius:10,padding:14,marginTop:8}}>
-            <div style={{fontWeight:700,fontSize:13,marginBottom:10,color:'#1a4d3e'}}>+ Nuevo registro</div>
+            <div id="form-vac" style={{fontWeight:700,fontSize:13,marginBottom:10,color:editId?'#0e3f5e':'#1a4d3e'}}>{editId?'✏️ Modificando registro':'+ Nuevo registro'}</div>
             <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(170px,1fr))',gap:8,marginBottom:10}}>
               <div>
                 <label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Tipo</label>
@@ -1228,7 +1238,8 @@ function App(){
               </div>
             </div>
             <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
-              <button onClick={()=>addVacacion(emp.id)} style={{background:'#a8d9cc',color:'#1a4d3e',fontWeight:700,padding:'8px 18px',borderRadius:7,border:'none',cursor:'pointer',fontSize:13}}>Registrar</button>
+              <button onClick={()=>addVacacion(emp.id)} style={{background:'#a8d9cc',color:'#1a4d3e',fontWeight:700,padding:'8px 18px',borderRadius:7,border:'none',cursor:'pointer',fontSize:13}}>{editId?'Guardar cambios':'Registrar'}</button>
+              {editId&&<button onClick={()=>{setEditId(null);setNvac({tipo:'Vacaciones',fechaInicio:'',fechaFin:'',dias:'',horas:'',motivo:'',obs:'',anio:''});}} style={{background:'#eee',color:'#555',fontWeight:700,padding:'8px 18px',borderRadius:7,border:'none',cursor:'pointer',fontSize:13}}>Cancelar</button>}
               <button onClick={()=>imprimirSolicitud(emp,nvac.tipo==='Permiso por horas'?{...nvac,fechaFin:nvac.fechaInicio,dias:(parseFloat(nvac.horas)||0)/8}:{...nvac,dias:nvac.dias||calcDias(nvac.fechaInicio,nvac.fechaFin)||''})} style={{background:'#f5c4b0',color:'#7a3520',fontWeight:700,padding:'8px 18px',borderRadius:7,border:'none',cursor:'pointer',fontSize:13}}>🖨️ Imprimir solicitud</button>
             </div>
           </div>
