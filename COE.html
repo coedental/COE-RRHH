@@ -235,6 +235,61 @@ async function deleteDocRemote(docId, storagePath) {
   } catch(e) { return false; }
 }
 
+// ===== VACACIONES REMOTE =====
+async function getVacacionesRemote() {
+  if (!sb) return {};
+  try {
+    var r = await sb.from('vacaciones').select('*').order('fecha_inicio', {ascending: false});
+    if (r.error) { console.error(r.error); window.__vacErr=(r.error.message||''); return null; }
+    var m = {};
+    (r.data||[]).forEach(row => {
+      if (!m[row.emp_id]) m[row.emp_id] = [];
+      m[row.emp_id].push({
+        id: row.id,
+        tipo: row.tipo,
+        fechaInicio: row.fecha_inicio,
+        fechaFin: row.fecha_fin,
+        dias: row.dias,
+        motivo: row.motivo,
+        obs: row.obs,
+        estado: row.estado,
+        anio: row.anio
+      });
+    });
+    return m;
+  } catch(e) { return null; }
+}
+
+async function saveVacacionRemote(empId, vac) {
+  if (!sb) return false;
+  try {
+    var payload = {
+      emp_id: empId,
+      tipo: vac.tipo,
+      fecha_inicio: vac.fechaInicio,
+      fecha_fin: vac.fechaFin,
+      dias: parseFloat(vac.dias)||0,
+      motivo: vac.motivo||'',
+      obs: vac.obs||'',
+      estado: vac.estado||'Aprobado'
+    };
+    if (vac.anio && String(vac.anio)!==String(vac.fechaInicio||'').slice(0,4)) payload.anio = parseInt(vac.anio);
+    if (vac.id) payload.id = vac.id;
+    var r = await sb.from('vacaciones').upsert([payload], {onConflict: 'id'});
+    if (r.error) { console.error(r.error); window.__vacErr=(r.error.message||JSON.stringify(r.error)); return false; }
+    window.__vacErr='';
+    return true;
+  } catch(e) { window.__vacErr=String(e); return false; }
+}
+
+async function deleteVacacionRemote(id) {
+  if (!sb) return false;
+  try {
+    var r = await sb.from('vacaciones').delete().eq('id', id);
+    return !r.error;
+  } catch(e) { return false; }
+}
+
 async function uploadDocFile(empId, file) {
   if (!sb) return null;
   try {
@@ -394,6 +449,12 @@ function App(){
   const [addF,setAddF]=useState(null);
   const [editF,setEditF]=useState(null);
   const [nd,setNd]=useState({nombre:'',tipo:'Permiso de salida',fecha:''});
+  const [vacaciones,setVacaciones]=useState({}); // {emp_id: [{id,tipo,fechaInicio,fechaFin,dias,motivo,estado,obs}]}
+  const [vacYear,setVacYear]=useState(new Date().getFullYear());
+  const [confirmDel,setConfirmDel]=useState(null);
+  const [showVacList,setShowVacList]=useState(true);
+  const [detTab,setDetTab]=useState('info'); // 'info' | 'docs' | 'vacaciones'
+  const [nvac,setNvac]=useState({tipo:'Vacaciones',fechaInicio:'',fechaFin:'',dias:'',motivo:'',obs:'',anio:''});
   const [smsg,setSmsg]=useState('');
   const [bq,setBq]=useState('');
   const [res,setRes]=useState([]);
@@ -427,11 +488,12 @@ function App(){
     }
     if(sb){
       // Load from Supabase
-      const [remEmps,remDocs,remFotos]=await Promise.all([getEmpsRemote(),getDocsRemote(),getAllFotosRemote()]);
+      const [remEmps,remDocs,remFotos,remVac]=await Promise.all([getEmpsRemote(),getDocsRemote(),getAllFotosRemote(),getVacacionesRemote()]);
       if(remEmps&&remEmps.length>0){
         setEmps(remEmps);
         setDocs(remDocs||{});
         setFotos(remFotos||{});
+        if(remVac)setVacaciones(remVac);
         // Also seed local
         try{localStorage.setItem(LS_KEY,JSON.stringify(remEmps));}catch(e){}
       } else {
@@ -479,6 +541,131 @@ function App(){
   async function saveD(d){
     setDocs(d);
     try{localStorage.setItem(LS_DOCS,JSON.stringify(d));}catch(er){}
+  }
+
+  async function addVacacion(empId){
+    if(!nvac.fechaInicio||!nvac.fechaFin){alert('Ingresa fecha de inicio y fin');return;}
+    const dias=nvac.dias||calcDias(nvac.fechaInicio,nvac.fechaFin);
+    const newV={id:Date.now(),tipo:nvac.tipo,fechaInicio:nvac.fechaInicio,fechaFin:nvac.fechaFin,dias:dias,motivo:nvac.motivo,obs:nvac.obs,estado:'Aprobado',anio:nvac.anio?parseInt(nvac.anio):null};
+    const lista=[...(vacaciones[empId]||[]),newV];
+    setVacaciones(v=>({...v,[empId]:lista}));
+    if(sb){const ok=await saveVacacionRemote(empId,newV);if(!ok){alert('ATENCIÓN: se registró solo en esta PC y NO se guardó en la nube.\nMotivo: '+(window.__vacErr||'desconocido')+'\n\nProbablemente falta crear/ajustar la tabla vacaciones en Supabase.');return;}}
+    setNvac({tipo:'Vacaciones',fechaInicio:'',fechaFin:'',dias:'',motivo:'',obs:'',anio:''});
+    showSav('Vacación registrada ✓');
+  }
+
+  async function setSaldo(empId){
+    const lista0=vacaciones[empId]||[];
+    const ex=lista0.find(v=>v.tipo==='Saldo inicial'&&String(v.fechaInicio).slice(0,4)===String(vacYear));
+    const val=prompt('Días propios de '+vacYear+' (normalmente 15). Los días acumulados de años anteriores se suman solos:',ex?ex.dias:15);
+    if(val===null)return;
+    const n=parseInt(val);
+    if(isNaN(n)||n<0){alert('Ingresa un número válido');return;}
+    let lista=lista0;
+    if(ex){lista=lista.filter(v=>v.id!==ex.id);if(sb) await deleteVacacionRemote(ex.id);}
+    const nv={id:Date.now(),tipo:'Saldo inicial',fechaInicio:vacYear+'-01-01',fechaFin:vacYear+'-01-01',dias:n,motivo:'',obs:'',estado:'Aprobado'};
+    lista=[...lista,nv];
+    setVacaciones(v=>({...v,[empId]:lista}));
+    if(sb) await saveVacacionRemote(empId,nv);
+    showSav('Saldo actualizado ✓');
+  }
+
+  async function delVacacion(empId,vacId){
+    setConfirmDel(null);
+    const lista=(vacaciones[empId]||[]).filter(v=>v.id!==vacId);
+    setVacaciones(v=>({...v,[empId]:lista}));
+    if(sb){const ok=await deleteVacacionRemote(vacId);if(!ok){alert('Se quitó de esta pantalla pero no se pudo borrar en la nube. Revisa la conexión/Supabase.');return;}}
+    showSav('Eliminado ✓');
+  }
+
+  function calcDias(fi,ff){
+    if(!fi||!ff)return 0;
+    const d1=new Date(fi),d2=new Date(ff);
+    return Math.max(0,Math.round((d2-d1)/(1000*60*60*24))+1);
+  }
+
+  function imprimirSolicitud(emp,vac){
+    const w=window.open('','_blank');
+    const hoy=new Date().toLocaleDateString('es-PE',{day:'2-digit',month:'long',year:'numeric'});
+    const fmtDate=d=>d?new Date(d+'T12:00:00').toLocaleDateString('es-PE',{day:'2-digit',month:'long',year:'numeric'}):'';
+    const fi=fmtDate(vac.fechaInicio);
+    const ff=fmtDate(vac.fechaFin);
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>FORMATO SOLICITUD DE ${(vac.tipo||'').toUpperCase()}</title>
+    <style>
+      body{font-family:Arial,sans-serif;margin:30px 40px;color:#000;font-size:11pt}
+      .logo-area{text-align:center;margin-bottom:10px}
+      h1{text-align:center;font-size:14pt;text-transform:uppercase;letter-spacing:1px;margin:0 0 4px 0;border:2px solid #000;padding:8px;background:#1a4d3e;color:#fff}
+      .section-title{background:#1a4d3e;color:#fff;font-weight:bold;font-size:11pt;padding:5px 10px;margin:16px 0 0 0}
+      table{width:100%;border-collapse:collapse}
+      td,th{border:1px solid #888;padding:6px 10px;font-size:10.5pt;vertical-align:top}
+      .lbl{background:#e8e8e8;font-weight:bold;width:35%;white-space:nowrap}
+      .lbl2{background:#e8e8e8;font-weight:bold;width:30%;white-space:nowrap}
+      .firma-row{display:flex;justify-content:space-between;margin-top:50px;gap:10px}
+      .firma-box{flex:1;text-align:center;border-top:2px solid #000;padding-top:8px;font-size:10pt}
+      .firma-box .cargo-line{font-size:9pt;color:#555;margin-top:4px}
+      @media print{.btn-print{display:none!important}body{margin:15px}}
+    </style></head><body>
+    <div class="logo-area">
+      <img src="https://coedental.github.io/COE-RRHH/logo.png" style="height:48px" onerror="this.style.display='none'"/>
+    </div>
+    <h1>FORMATO SOLICITUD DE ${(vac.tipo||'VACACIONES').toUpperCase()}</h1>
+    <div class="section-title">DATOS DEL SOLICITANTE</div>
+    <table>
+      <tr><td class="lbl">Nombre Completo</td><td colspan="3">${emp.nombre||''}</td></tr>
+      <tr><td class="lbl">Documento de Identificación N°</td><td>${emp.dni||''}</td><td class="lbl">Cargo que ocupa</td><td>${emp.cargo||''}</td></tr>
+      <tr><td class="lbl">Área / Empresa</td><td>${emp.empresa||''}</td><td class="lbl">Teléfono</td><td>${emp.telefono||''}</td></tr>
+      <tr><td class="lbl">Sede</td><td>San Borja</td><td class="lbl">Tipo de Contrato</td><td>${emp.contrato||''}</td></tr>
+      <tr><td class="lbl">Fecha de Ingreso a la compañía</td><td colspan="3">${emp.fIngreso||emp.inicioContrato||''}</td></tr>
+    </table>
+    <div class="section-title">DATOS DE LA SOLICITUD</div>
+    <table>
+      <tr>
+        <td class="lbl">Tipo de solicitud</td>
+        <td><strong>${vac.tipo}</strong></td>
+        <td class="lbl">Días solicitados</td>
+        <td><strong>${vac.dias}</strong></td>
+      </tr>
+      <tr>
+        <td class="lbl">Periodo</td>
+        <td><strong>Desde:</strong> ${fi}</td>
+        <td></td>
+        <td><strong>Hasta:</strong> ${ff}</td>
+      </tr>
+      <tr>
+        <td class="lbl">Reintegro (retorno)</td>
+        <td colspan="3"></td>
+      </tr>
+    </table>
+    <div class="section-title">ACTIVIDADES PENDIENTES A TENER EN CUENTA DURANTE SU AUSENCIA</div>
+    <table>
+      <tr><td style="min-height:60px;height:60px">${vac.motivo||'&nbsp;'}</td></tr>
+      ${vac.obs?`<tr><td><em>Obs: ${vac.obs}</em></td></tr>`:''}
+    </table>
+    <div class="firma-row">
+      <div class="firma-box">
+        <div>FIRMA Y NOMBRE</div>
+        <div class="cargo-line"><strong>${emp.nombre}</strong></div>
+        <div class="cargo-line">Cargo: ${emp.cargo||''}</div>
+        <div class="cargo-line">Solicitante</div>
+      </div>
+      <div class="firma-box">
+        <div>FIRMA Y NOMBRE</div>
+        <div class="cargo-line"><strong>ELIZABETH ECHEVERRÍA</strong></div>
+        <div class="cargo-line">Cargo: ADMINISTRADORA</div>
+        <div class="cargo-line">Jefe Inmediato</div>
+      </div>
+      <div class="firma-box">
+        <div>FIRMA Y NOMBRE</div>
+        <div class="cargo-line"><strong></strong></div>
+        <div class="cargo-line">Cargo: &nbsp;</div>
+        <div class="cargo-line">Gerencia</div>
+      </div>
+    </div>
+    <div style="text-align:center;margin-top:30px">
+      <button class="btn-print" onclick="window.print()" style="padding:10px 28px;background:#1a4d3e;color:#fff;border:none;border-radius:6px;font-size:12pt;cursor:pointer;font-weight:bold">🖨️ IMPRIMIR</button>
+    </div>
+    </body></html>`);
+    w.document.close();
   }
 
   async function updE(id,patch){
@@ -741,7 +928,7 @@ function App(){
       <div className="grid">
         {fEmps.map(emp=>{
           const c=ec(emp);
-          return <div key={emp.id} className="card" style={{borderColor:c.bd,cursor:'pointer'}} onClick={()=>{setSel(emp);setView('detail');}}>
+          return <div key={emp.id} className="card" style={{borderColor:c.bd,cursor:'pointer'}} onClick={()=>{setSel(emp);setView('detail');setDetTab('info');}}>
             <div style={{display:'flex',gap:10,alignItems:'center',marginBottom:8}}>
               <Avatar emp={emp} size={46} fotos={fotos}/>
               <div style={{flex:1,minWidth:0}}>
@@ -764,12 +951,30 @@ function App(){
       const emp=emps.find(e=>e.id===sel.id)||sel;
       const c=ec(emp);
       const empDocs=docs[emp.id]||[];
+      const empVacs=vacaciones[emp.id]||[];
+      const yrOf=v=>v.anio?String(v.anio):String(v.fechaInicio||'').slice(0,4);
+      const saldoRec=empVacs.find(v=>v.tipo==='Saldo inicial'&&yrOf(v)===String(vacYear));
+      const baseOf=y=>{const r=empVacs.find(v=>v.tipo==='Saldo inicial'&&yrOf(v)===String(y));return r?(parseFloat(r.dias)||0):15;};
+      const takenOf=y=>empVacs.filter(v=>v.tipo==='Vacaciones'&&yrOf(v)===String(y)).reduce((a,v)=>a+(parseFloat(v.dias)||0),0);
+      let arrastre=0;for(let y=2026;y<vacYear;y++){arrastre=baseOf(y)+arrastre-takenOf(y);}
+      const baseAnio=baseOf(vacYear);
+      const diasInicial=baseAnio+arrastre;
+      const vacsAnio=empVacs.filter(v=>v.tipo!=='Saldo inicial'&&yrOf(v)===String(vacYear)).sort((x,y)=>String(x.fechaInicio).localeCompare(String(y.fechaInicio)));
+      const totalDiasVac=vacsAnio.filter(v=>v.tipo==='Vacaciones').reduce((s,v)=>s+(parseFloat(v.dias)||0),0);
+      const diasRestan=diasInicial-totalDiasVac;
+      const aniosVac=[...new Set([2026,2027,new Date().getFullYear(),...empVacs.map(yrOf).map(Number).filter(Boolean)])].sort((x,y)=>y-x);
       return <div className="container">
         <div style={{display:'flex',gap:8,marginBottom:14,flexWrap:'wrap',alignItems:'center'}}>
           <button className="tab" onClick={()=>setView('list')}>← Volver</button>
           <button className="tab active" onClick={()=>setEditF({...emp,foto:fotos[emp.id]||getFotoLocal(emp.id)||''})}>Editar</button>
           {emp.activo?<button className="tab" style={{background:'#fde8df',color:'#b85c3a'}} onClick={()=>darBaja(emp.id)}>Dar de Baja</button>
             :<button className="tab" style={{background:'#c0e8da',color:'#1a4d3e'}} onClick={()=>reactivar(emp.id)}>Reactivar</button>}
+        </div>
+        {/* Sub-pestañas */}
+        <div style={{display:'flex',gap:6,marginBottom:14,borderBottom:'2px solid #f0f0f0',paddingBottom:8}}>
+          <button onClick={()=>setDetTab('info')} style={{padding:'6px 16px',borderRadius:'7px 7px 0 0',border:'none',cursor:'pointer',fontWeight:600,fontSize:12,background:detTab==='info'?'#f5c4b0':'#f5f5f5',color:detTab==='info'?'#b85c3a':'#666'}}>📋 Información</button>
+          <button onClick={()=>setDetTab('vacaciones')} style={{padding:'6px 16px',borderRadius:'7px 7px 0 0',border:'none',cursor:'pointer',fontWeight:600,fontSize:12,background:detTab==='vacaciones'?'#c0e8da':'#f5f5f5',color:detTab==='vacaciones'?'#1a4d3e':'#666'}}>🏖️ Vacaciones {empVacs.length>0?`(${empVacs.length})`:''}</button>
+          <button onClick={()=>setDetTab('docs')} style={{padding:'6px 16px',borderRadius:'7px 7px 0 0',border:'none',cursor:'pointer',fontWeight:600,fontSize:12,background:detTab==='docs'?'#b8dcf5':'#f5f5f5',color:detTab==='docs'?'#0e3f5e':'#666'}}>📎 Documentos {empDocs.length>0?`(${empDocs.length})`:''}</button>
         </div>
         <div style={{background:'#fff',borderRadius:12,padding:16,marginBottom:12,border:'1.5px solid '+c.bd}}>
           <div style={{display:'flex',gap:14,alignItems:'center',marginBottom:8}}>
@@ -785,7 +990,8 @@ function App(){
             </div>
           </div>
         </div>
-        <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(300px,1fr))',gap:12}}>
+        {/* PESTAÑA INFORMACIÓN */}
+        {detTab==='info'&&<div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(300px,1fr))',gap:12}}>
           <SC title="Datos Personales" bg={c.av} col={c.dk}>
             <IR label="DNI" val={emp.dni}/><IR label="Nacionalidad" val={emp.nacionalidad}/>
             <IR label="F. Nacimiento" val={edDate(emp.fechaNac)}/><IR label="Edad" val={emp.edad&&emp.edad+' años'}/>
@@ -821,10 +1027,109 @@ function App(){
           <SC title="Observaciones" bg="#fffbe8" col="#5a4a00">
             <div style={{fontSize:13,color:'#444',padding:'4px 0'}}>{emp.obs||'Sin observaciones'}</div>
           </SC>
-        </div>
+        </div>}
 
-        {/* DOCUMENTOS ADJUNTOS */}
-        <div style={{marginTop:16,background:'#fff',borderRadius:12,border:'1.5px solid #ddd',padding:16}}>
+        {/* PESTAÑA VACACIONES */}
+        {detTab==='vacaciones'&&<div>
+          {/* Resumen de días */}
+          <div style={{display:'flex',gap:8,alignItems:'center',marginBottom:10}}>
+            <span style={{fontSize:12,fontWeight:700,color:'#555'}}>Año:</span>
+            <select value={vacYear} onChange={e=>setVacYear(parseInt(e.target.value))} style={{padding:'5px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}>
+              {aniosVac.map(y=><option key={y} value={y}>{y}</option>)}
+            </select>
+          </div>
+          <div style={{display:'flex',gap:10,marginBottom:10,flexWrap:'wrap'}}>
+            <div onClick={()=>setSaldo(emp.id)} title="Clic para editar" style={{background:'#b8dcf5',color:'#0e3f5e',borderRadius:10,padding:'10px 18px',fontWeight:700,cursor:'pointer'}}>
+              <div style={{fontSize:22,fontWeight:900}}>{diasInicial}</div>
+              <div style={{fontSize:11,opacity:.8}}>Vacaciones iniciales ✏️</div>
+              {arrastre!==0&&<div style={{fontSize:10,opacity:.8,marginTop:2}}>{baseAnio} del año {arrastre>0?'+ ':'− '}{Math.abs(arrastre)} {arrastre>0?'acumuladas':'adelantadas'} de años anteriores</div>}
+            </div>
+            <div onClick={()=>setShowVacList(x=>!x)} title="Clic para ver detalle" style={{background:'#c0e8da',color:'#1a4d3e',borderRadius:10,padding:'10px 18px',fontWeight:700,cursor:'pointer'}}>
+              <div style={{fontSize:22,fontWeight:900}}>{totalDiasVac}</div>
+              <div style={{fontSize:11,opacity:.8}}>Tomadas {showVacList?'▲':'▼'} (ver fechas)</div>
+            </div>
+            <div style={{background:diasRestan<0?'#fde8df':'#fff3c4',color:diasRestan<0?'#b85c3a':'#5a4a00',borderRadius:10,padding:'10px 18px',fontWeight:700}}>
+              <div style={{fontSize:22,fontWeight:900}}>{diasRestan}</div>
+              <div style={{fontSize:11,opacity:.8}}>{diasRestan<0?'Pendientes (adelantadas)':'Le quedan'}</div>
+            </div>
+          </div>
+
+          {(()=>{const otros=empVacs.filter(v=>v.tipo!=='Saldo inicial'&&yrOf(v)!==String(vacYear)).length;const noVac=vacsAnio.filter(v=>v.tipo!=='Vacaciones').length;
+            return (otros>0||noVac>0)&&<div style={{fontSize:11,color:'#b85c3a',marginBottom:10}}>{otros>0&&<div>⚠ Hay {otros} registro(s) en otro año: cámbialo en el selector de Año.</div>}{noVac>0&&<div>ℹ {noVac} registro(s) de otro tipo (permiso/licencia) no descuentan de vacaciones.</div>}</div>;})()}
+
+          {/* Detalle de lo tomado (clic en Tomadas) */}
+          {showVacList&&<div style={{marginBottom:12}}>
+            {vacsAnio.length===0&&<div style={{fontSize:13,color:'#aaa',marginBottom:10}}>No hay registros en {vacYear}.</div>}
+          {vacsAnio.map(v=>(
+            <div key={v.id} style={{display:'flex',alignItems:'center',gap:10,background:'#f9fdfb',border:'1.5px solid #a8d9cc',borderRadius:10,padding:'10px 14px',marginBottom:8}}>
+              <div style={{flex:1}}>
+                <div style={{fontWeight:700,fontSize:13,color:'#1a4d3e'}}>{v.tipo}</div>
+                <div style={{fontSize:12,color:'#555',marginTop:2}}>
+                  {v.fechaInicio} → {v.fechaFin} &nbsp;·&nbsp; <strong>{v.dias} día(s)</strong>{v.anio?<span style={{color:'#0e3f5e'}}> &nbsp;·&nbsp; descuenta del {v.anio}</span>:null}
+                  {v.motivo&&<span> &nbsp;·&nbsp; {v.motivo}</span>}
+                </div>
+                {v.obs&&<div style={{fontSize:11,color:'#888',marginTop:2}}>📝 {v.obs}</div>}
+                <div style={{fontSize:11,color:'#2a7a62',marginTop:2,fontWeight:600}}>{v.estado}</div>
+              </div>
+              <button onClick={()=>imprimirSolicitud(emp,v)} style={{background:'#f5c4b0',color:'#7a3520',border:'none',borderRadius:7,padding:'6px 12px',fontSize:12,fontWeight:600,cursor:'pointer',whiteSpace:'nowrap'}}>🖨️ Imprimir</button>
+              {confirmDel===v.id
+                ?<div style={{display:'flex',gap:6,alignItems:'center'}}>
+                  <span style={{fontSize:12,color:'#b85c3a',fontWeight:600}}>¿Eliminar?</span>
+                  <button onClick={()=>delVacacion(emp.id,v.id)} style={{background:'#b85c3a',color:'#fff',border:'none',borderRadius:6,padding:'5px 10px',fontSize:12,fontWeight:700,cursor:'pointer'}}>Sí</button>
+                  <button onClick={()=>setConfirmDel(null)} style={{background:'#eee',color:'#555',border:'none',borderRadius:6,padding:'5px 10px',fontSize:12,cursor:'pointer'}}>No</button>
+                </div>
+                :<button onClick={()=>setConfirmDel(v.id)} title="Eliminar" style={{background:'#fde8df',color:'#b85c3a',border:'none',borderRadius:6,padding:'5px 10px',fontSize:13,fontWeight:700,cursor:'pointer'}}>🗑 Eliminar</button>}
+            </div>
+          ))}
+          </div>}
+
+          {/* Formulario nuevo registro */}
+          <div style={{background:'#fff',border:'1.5px solid #ddd',borderRadius:10,padding:14,marginTop:8}}>
+            <div style={{fontWeight:700,fontSize:13,marginBottom:10,color:'#1a4d3e'}}>+ Nuevo registro</div>
+            <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(170px,1fr))',gap:8,marginBottom:10}}>
+              <div>
+                <label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Tipo</label>
+                <select value={nvac.tipo} onChange={e=>setNvac(n=>({...n,tipo:e.target.value}))} style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}>
+                  {['Vacaciones','Permiso con goce','Permiso sin goce','Licencia médica','Día libre','Otro'].map(t=><option key={t}>{t}</option>)}
+                </select>
+              </div>
+              <div>
+                <label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Fecha inicio</label>
+                <input type="date" value={nvac.fechaInicio} onChange={e=>setNvac(n=>({...n,fechaInicio:e.target.value}))} style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}/>
+              </div>
+              <div>
+                <label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Fecha fin</label>
+                <input type="date" value={nvac.fechaFin} onChange={e=>setNvac(n=>({...n,fechaFin:e.target.value}))} style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}/>
+              </div>
+              <div>
+                <label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Días (auto si vacío)</label>
+                <input type="number" min="0" placeholder="Auto" value={nvac.dias} onChange={e=>setNvac(n=>({...n,dias:e.target.value}))} style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}/>
+              </div>
+              <div>
+                <label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Descuenta del año</label>
+                <select value={nvac.anio} onChange={e=>setNvac(n=>({...n,anio:e.target.value}))} style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}>
+                  <option value="">Automático (año de inicio)</option>
+                  {[2025,2026,2027,2028].map(y=><option key={y} value={y}>{y}</option>)}
+                </select>
+              </div>
+              <div style={{gridColumn:'1 / -1'}}>
+                <label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Motivo / Actividades pendientes</label>
+                <input value={nvac.motivo} onChange={e=>setNvac(n=>({...n,motivo:e.target.value}))} placeholder="Ej: Vacaciones anuales, permiso médico..." style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}/>
+              </div>
+              <div style={{gridColumn:'1 / -1'}}>
+                <label style={{fontSize:10,color:'#aaa',display:'block',marginBottom:2,fontWeight:600,textTransform:'uppercase'}}>Observaciones</label>
+                <input value={nvac.obs} onChange={e=>setNvac(n=>({...n,obs:e.target.value}))} placeholder="Observaciones adicionales..." style={{width:'100%',padding:'7px 10px',borderRadius:7,border:'1.5px solid #ddd',fontSize:12}}/>
+              </div>
+            </div>
+            <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+              <button onClick={()=>addVacacion(emp.id)} style={{background:'#a8d9cc',color:'#1a4d3e',fontWeight:700,padding:'8px 18px',borderRadius:7,border:'none',cursor:'pointer',fontSize:13}}>Registrar</button>
+              <button onClick={()=>imprimirSolicitud(emp,{...nvac,dias:nvac.dias||calcDias(nvac.fechaInicio,nvac.fechaFin)||''})} style={{background:'#f5c4b0',color:'#7a3520',fontWeight:700,padding:'8px 18px',borderRadius:7,border:'none',cursor:'pointer',fontSize:13}}>🖨️ Imprimir solicitud</button>
+            </div>
+          </div>
+        </div>}
+
+        {/* PESTAÑA DOCUMENTOS */}
+        {detTab==='docs'&&<div style={{background:'#fff',borderRadius:12,border:'1.5px solid #ddd',padding:16}}>
           <div style={{fontWeight:700,fontSize:14,marginBottom:12}}>Documentos adjuntos</div>
           {empDocs.length===0&&<div style={{fontSize:13,color:'#aaa'}}>Sin documentos registrados.</div>}
           {empDocs.map(doc=><div key={doc.id} style={{display:'flex',alignItems:'center',gap:8,padding:'6px 0',borderBottom:'1px solid #f5f5f5'}}>
@@ -851,7 +1156,7 @@ function App(){
               {sb&&<input type="file" style={{display:'none'}} onChange={e=>e.target.files[0]&&handleDocFile(e.target.files[0],emp.id)}/>}
             </label>
           </div>
-        </div>
+        </div>}
       </div>;
     })()}
 
@@ -861,7 +1166,7 @@ function App(){
       <div className="grid">
         {bEmps.map(emp=>{
           const c=ec(emp);
-          return <div key={emp.id} className="card" style={{borderColor:'#ddd',opacity:0.8,cursor:'pointer'}} onClick={()=>{setSel(emp);setView('detail');}}>
+          return <div key={emp.id} className="card" style={{borderColor:'#ddd',opacity:0.8,cursor:'pointer'}} onClick={()=>{setSel(emp);setView('detail');setDetTab('info');}}>
             <div style={{display:'flex',gap:10,alignItems:'center'}}>
               <Avatar emp={emp} size={40} fotos={fotos}/>
               <div><div style={{fontWeight:600,fontSize:13}}>{emp.nombre}</div>
