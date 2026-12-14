@@ -586,84 +586,108 @@ function App(){
 
   function imprimirSolicitud(emp,vac){
     const w=window.open('','_blank');
-    const hoy=new Date().toLocaleDateString('es-PE',{day:'2-digit',month:'long',year:'numeric'});
-    const fmtDate=d=>d?new Date(d+'T12:00:00').toLocaleDateString('es-PE',{day:'2-digit',month:'long',year:'numeric'}):'';
-    const fi=fmtDate(vac.fechaInicio);
-    const ff=fmtDate(vac.fechaFin);
-    w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>FORMATO SOLICITUD DE ${(vac.tipo||'').toUpperCase()}</title>
+    const MES=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+    const fechaLarga=d=>`${String(d.getUTCDate()).padStart(2,'0')} de ${MES[d.getUTCMonth()]} de ${d.getUTCFullYear()}`;
+    const parseF=v=>{
+      if(!v||v==='-')return null;
+      const t=String(v).trim();
+      if(/^\d{4,6}(\.\d+)?$/.test(t)&&Number(t)>20000)return new Date(Math.round((Number(t)-25569)*86400000));
+      const m=t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if(m)return new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));
+      const m2=t.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+      if(m2)return new Date(Date.UTC(+m2[3],+m2[2]-1,+m2[1]));
+      return null;
+    };
+    const fmt=v=>{const d=parseF(v);return d?fechaLarga(d):(v&&v!=='-'?String(v):'');};
+    const hoy=fechaLarga(new Date(Date.UTC(new Date().getFullYear(),new Date().getMonth(),new Date().getDate())));
+    const fi=fmt(vac.fechaInicio), ff=fmt(vac.fechaFin);
+    const fing=fmt(emp.fIngreso)||fmt(emp.inicioContrato)||'';
+    const anioCorresp=vac.anio||(parseF(vac.fechaInicio)?parseF(vac.fechaInicio).getUTCFullYear():'');
+    const esVac=(vac.tipo||'')==='Vacaciones';
+    const titulo=esVac?'FORMATO SOLICITUD DE VACACIONES':'FORMATO SOLICITUD DE '+(vac.tipo||'PERMISO').toUpperCase();
+    const esc=t=>String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(titulo)}</title>
     <style>
-      body{font-family:Arial,sans-serif;margin:30px 40px;color:#000;font-size:11pt}
-      .logo-area{text-align:center;margin-bottom:10px}
-      h1{text-align:center;font-size:14pt;text-transform:uppercase;letter-spacing:1px;margin:0 0 4px 0;border:2px solid #000;padding:8px;background:#1a4d3e;color:#fff}
-      .section-title{background:#1a4d3e;color:#fff;font-weight:bold;font-size:11pt;padding:5px 10px;margin:16px 0 0 0}
-      table{width:100%;border-collapse:collapse}
-      td,th{border:1px solid #888;padding:6px 10px;font-size:10.5pt;vertical-align:top}
-      .lbl{background:#e8e8e8;font-weight:bold;width:35%;white-space:nowrap}
-      .lbl2{background:#e8e8e8;font-weight:bold;width:30%;white-space:nowrap}
-      .firma-row{display:flex;justify-content:space-between;margin-top:50px;gap:10px}
-      .firma-box{flex:1;text-align:center;border-top:2px solid #000;padding-top:8px;font-size:10pt}
-      .firma-box .cargo-line{font-size:9pt;color:#555;margin-top:4px}
-      @media print{.btn-print{display:none!important}body{margin:15px}}
+      @page{size:A4;margin:0}
+      *{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}
+      body{font-family:Arial,Helvetica,sans-serif;margin:0;padding:11mm 15mm 8mm;color:#111;font-size:10.5pt}
+      .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+      .top img{height:104px;margin:-24px 0 -26px -16px}
+      .fecha{font-size:9.5pt;color:#444}
+      h1{text-align:center;font-size:15pt;letter-spacing:.5px;margin:0 0 4px;padding:10px;background:#4d4d4d;color:#fff;border-radius:4px}
+      .anio{text-align:center;font-size:11pt;font-weight:bold;color:#000;margin:8px 0 2px}
+      .sec{background:#d4d4d4;color:#222;font-weight:bold;font-size:10pt;padding:5px 10px;margin:11px 0 0;border:1px solid #777;border-bottom:none;letter-spacing:.3px}
+      table{width:100%;border-collapse:collapse;table-layout:fixed}
+      td{border:1px solid #777;padding:5px 10px;font-size:10pt;vertical-align:middle;word-wrap:break-word}
+      td.l{background:#efefef;font-weight:bold}
+      .huge{font-size:32pt;font-weight:900;text-align:center;line-height:1}
+      .huge small{font-size:11pt;font-weight:bold}
+      .big{font-size:11pt;font-weight:bold}
+      .act{height:64px;vertical-align:top;white-space:pre-wrap}
+      .firmas{display:flex;gap:18px;margin-top:115px}
+      .fb{flex:1;text-align:center;border-top:1.5px solid #000;padding-top:7px;font-size:9.5pt;line-height:1.5}
+      .fb .n{font-weight:bold;text-transform:uppercase;font-size:9.5pt;min-height:14px}
+      .fb .r{color:#444}
+      .nota{margin-top:26px;font-size:8.5pt;color:#777;text-align:center}
+      .btn-print{display:block;margin:16px auto 0;padding:10px 30px;background:#000;color:#fff;border:none;border-radius:6px;font-size:12pt;cursor:pointer;font-weight:bold}
+      @media print{.btn-print{display:none!important}}
     </style></head><body>
-    <div class="logo-area">
-      <img src="https://coedental.github.io/COE-RRHH/logo.png" style="height:48px" onerror="this.style.display='none'"/>
+    <div class="top">
+      <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAASUAAAEQCAMAAADBDpJbAAADAFBMVEUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACzMPSIAAAAVXRSTlMAAQIDBAUICQsMDQ8QExYgJystLzEzNzg/Q0dKTVJVWlxdXmNub3B9f4CHiYuSlZifo6eoqaqvsbW3ubq7vcDBw8nM0Nna5Ojq6+zu7/T19vj5/P3+ci/O7AAABjVJREFUeF7t3emPFEUYx/Hi8AQSZTXqCxMgxEQ30SgSeYEoixo8UBT7rxyXeOALiC8kAgaiEUVWlEjChitoomKCoBHd7pnuqX66+qija3bg+3mz07+u6ul6umamZ6Z3VykAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIDb2QoZ+Fr13vDn0UvlvF3e88Bf5XwZCFmlnQ/JRA1kYLZrvUwae+5eJ5NmTdvqJFiVEhnkWnfRvue0Vql2pKkzp2Siaex56oxMMtNZpcaRpj78RyYjrT2PXJaJmkCVVsvAXutIldpr3tEOPbebe0a2UgbWOgxVGVutMmQGyeilb5JWycBWt6EqNfvntXKQPFlerrVydkEkm+8RQQvZ35rnXHq1a5GU2vZ6abF7R7u2vfCr0r4HZNJg7Zy2YDdwu9bheVVpm13vmXuLm7bDtm0fmN04hcdl0GJPfsN+0PY9QvKpkvWe5y/qb5TSbqzvLCSPKlnvd3Hms0ZPu3pMBhG5n1VulMHIqBaVGp44n9+qrBrKi7hudynOba8/vTx/QiaBub9DMY61NJJSi/EaY8dLR/Wlt+7Tl3LFJuQ7lN6r5DyXTGM9WD5xHGiN6idCRqw+YNz85Hg8L1UMxNn1ePADrQqG8V+s1nDwh0yMPSNxrVL1YzM5HzLDzLRGc/KYTJYcWpTJBLlWaZcMakqxlJ4rrblLXxg6K4PMcRko9Y4MYnF+XupKFm+vWK62yA0qj7C7ZRCL41x6RAa1Y21V37F+TWyOc2mHDCZq/Ysy0XwhAweOVaroetzflsFnMtBUHnOJ+W7WWX7Ca83xEees8vnZbzJYjmJXaToFqpL3Z6bLW6AqnZZBGBdkMCGBqtSTX2UwIcu7SpXn+gkJVKVNMgij65dRfQtUpS0yuL0EqtJtjip1EeodyqNXZGLW9U1HRratex/U+ye6oeZS0/vN6edYpepBddyQYcIU6tfE5jw4aZ8McknbYNvWLwPBqlQ32KU4eVlbrs7COtUNdu8bmGuVDDtcHdXSyXMWPmxaNZaMr7LQNPeJy7VKJtVxJfmHbskrRWao755qT8PGTD0jca6SaZeT8pcca7WRPmgYtUaubX0yiyvwN+Ba9Srrr386ulFZk7ky/oDa3GB8XKJ/A+5epZqxNBmN075j6urh4qasUhvTvLfi/IhT6nMZtBpdbuu20+MixedRpV9k0G7/8IdLmVz6BONRJfsdLzpY93ToEZJPlWx3XWtu2dO6fWBeVbLb+VJjq56WrcPzq5LN7oumFj2t2vbCs0rdB1BpWAlqdW/ZF+/fQ1lYmJWRiWGkCzc7XXY7f1omU/d7KClDAST9isGxn42pMLglkwnwOPfWNJ9Nf/+DTMaae9Ycgejn3mGq1DTa+ZbJUN9z0XDRYGZqq6TMwz17UiYmpp43P5bJ2DRXKfXs5uLmfx9oebuZufFt71EBAAAgLuezyuH58uGrItYUZ9Q1J4mJOjT8JbikvkWupkHa5NufZDaWNPS04fmZwEumNxedvSYDF8/IoAceV3mlRylRyf5/5YpC63FsusRL5ffQ1CY9SPdfl2lwnnNp8LXy+pM2XlMxM1Bvyig8zyqpczKwMfAtU/NEC8e3SkuelkEhychU410mlW7DexOtAlRpUQYWlspU/cOEncWaSj7P3rnfZVDoMIZBsrNDq1rDadTyIuDPdy55z/bj7ptw7mjNby6l++l5HBdfkImF4X0/v7HvyeRRpeGhbNq/0cFuapI+5mTSUXEK8lXdH6ZJte8lAAAAAAAAAAAAANyJnpNBHO/KICDnq0+bJLG/cu77DnupUsRv51e8n/3o+Z56qpJ22UzNf/D0t3XD6MateT3uQ29VUuqpWX0p4NFeXXoK+uhvfakfPVZJma7DunxEJhbmZmQSsvgN+q2SUjuq/+0i982FGzIyWLP5CRkVjl2USU/6rpIyTagw4kyjTIQqqT4KFbFEKlaVVNBCXTsok75Fq1IqRKXiTqKRqFVS8lXc0kQqlIpdpcyWTTJp9d2PMolpIlUa2mv4J2kGNz6RSXwTrFJuw1aZZL5cLv8MBQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4I7yP0oD+Yh2LbkWAAAAAElFTkSuQmCC" alt="COE Dental"/>
+      <div class="fecha">Lima, ${hoy}</div>
     </div>
-    <h1>FORMATO SOLICITUD DE ${(vac.tipo||'VACACIONES').toUpperCase()}</h1>
-    <div class="section-title">DATOS DEL SOLICITANTE</div>
+    <h1>${esc(titulo)}</h1>
+    ${anioCorresp?`<div class="anio">${esVac?'Periodo vacacional correspondiente al año':'Año de la solicitud'}: ${esc(anioCorresp)}</div>`:''}
+
+    <div class="sec">DATOS DEL SOLICITANTE</div>
     <table>
-      <tr><td class="lbl">Nombre Completo</td><td colspan="3">${emp.nombre||''}</td></tr>
-      <tr><td class="lbl">Documento de Identificación N°</td><td>${emp.dni||''}</td><td class="lbl">Cargo que ocupa</td><td>${emp.cargo||''}</td></tr>
-      <tr><td class="lbl">Área / Empresa</td><td>${emp.empresa||''}</td><td class="lbl">Teléfono</td><td>${emp.telefono||''}</td></tr>
-      <tr><td class="lbl">Sede</td><td>San Borja</td><td class="lbl">Tipo de Contrato</td><td>${emp.contrato||''}</td></tr>
-      <tr><td class="lbl">Fecha de Ingreso a la compañía</td><td colspan="3">${emp.fIngreso||emp.inicioContrato||''}</td></tr>
+      <colgroup><col style="width:24%"><col style="width:26%"><col style="width:22%"><col style="width:28%"></colgroup>
+      <tr><td class="l">Nombre completo</td><td colspan="3" class="big">${esc(emp.nombre)}</td></tr>
+      <tr><td class="l">Documento de identidad N°</td><td>${esc(emp.dni||'')}</td><td class="l">Cargo que ocupa</td><td>${esc(emp.cargo||'')}</td></tr>
+      <tr><td class="l">Área / Empresa</td><td>${esc(emp.empresa||'')}</td><td class="l">Teléfono</td><td>${esc(String(emp.telefono||'').replace(/[^0-9+ ]/g,''))}</td></tr>
+      <tr><td class="l">Sede</td><td>San Borja</td><td class="l">Tipo de contrato</td><td>${esc(emp.contrato||'')}</td></tr>
+      <tr><td class="l">Fecha de ingreso a la compañía</td><td colspan="3">${esc(fing)}</td></tr>
     </table>
-    <div class="section-title">DATOS DE LA SOLICITUD</div>
+
+    <div class="sec">DATOS DE LA SOLICITUD</div>
     <table>
-      <tr>
-        <td class="lbl">Tipo de solicitud</td>
-        <td><strong>${vac.tipo}</strong></td>
-        <td class="lbl">Días solicitados</td>
-        <td><strong>${vac.dias}</strong></td>
-      </tr>
-      <tr>
-        <td class="lbl">Periodo</td>
-        <td><strong>Desde:</strong> ${fi}</td>
-        <td></td>
-        <td><strong>Hasta:</strong> ${ff}</td>
-      </tr>
-      <tr>
-        <td class="lbl">Reintegro (retorno)</td>
-        <td colspan="3"></td>
-      </tr>
+      <colgroup><col style="width:24%"><col style="width:26%"><col style="width:22%"><col style="width:28%"></colgroup>
+      <tr style="height:68px"><td class="l">Tipo de solicitud</td><td class="big">${esc(vac.tipo||'')}</td><td class="l" style="font-size:11pt">DÍAS SOLICITADOS</td><td class="huge">${esc(vac.dias)} <small>día(s)</small></td></tr>
+      ${anioCorresp?`<tr><td class="l">Año al que corresponde</td><td colspan="3" class="big">${esc(anioCorresp)}</td></tr>`:''}
     </table>
-    <div class="section-title">ACTIVIDADES PENDIENTES A TENER EN CUENTA DURANTE SU AUSENCIA</div>
+    <table style="margin-top:-1px">
+      <colgroup><col style="width:33.33%"><col style="width:33.33%"><col style="width:33.34%"></colgroup>
+      <tr><td class="l" style="text-align:center">Desde</td><td class="l" style="text-align:center">Hasta</td><td class="l" style="text-align:center">Reintegro</td></tr>
+      <tr><td style="text-align:center;height:34px" class="big">${esc(fi)}</td><td style="text-align:center" class="big">${esc(ff)}</td><td style="text-align:center">&nbsp;</td></tr>
+    </table>
+
+    <div class="sec">ACTIVIDADES PENDIENTES A TENER EN CUENTA DURANTE SU AUSENCIA</div>
     <table>
-      <tr><td style="min-height:60px;height:60px">${vac.motivo||'&nbsp;'}</td></tr>
-      ${vac.obs?`<tr><td><em>Obs: ${vac.obs}</em></td></tr>`:''}
+      <tr><td class="act">${esc(vac.motivo||'')}</td></tr>
     </table>
-    <div class="firma-row">
-      <div class="firma-box">
-        <div>FIRMA Y NOMBRE</div>
-        <div class="cargo-line"><strong>${emp.nombre}</strong></div>
-        <div class="cargo-line">Cargo: ${emp.cargo||''}</div>
-        <div class="cargo-line">Solicitante</div>
+    ${vac.obs?`<div class="sec">OBSERVACIONES</div><table><tr><td>${esc(vac.obs)}</td></tr></table>`:''}
+
+    <div class="sec" style="margin-top:16px">FIRMAS PARA APROBACIÓN DE SOLICITUD</div>
+    <div class="firmas">
+      <div class="fb">
+        <div class="n">${esc(emp.nombre)}</div>
+        <div>DNI: ${esc(emp.dni||'')}</div>
+        <div class="r">Cargo: ${esc(emp.cargo||'')}</div>
+        <div class="r"><b>Solicitante</b></div>
       </div>
-      <div class="firma-box">
-        <div>FIRMA Y NOMBRE</div>
-        <div class="cargo-line"><strong>ELIZABETH ECHEVERRÍA</strong></div>
-        <div class="cargo-line">Cargo: ADMINISTRADORA</div>
-        <div class="cargo-line">Jefe Inmediato</div>
+      <div class="fb">
+        <div class="n">Elizabeth Echeverría</div>
+        <div>CE: 003353404</div>
+        <div class="r">Cargo: Administradora</div>
+        <div class="r"><b>Jefe inmediato</b></div>
       </div>
-      <div class="firma-box">
-        <div>FIRMA Y NOMBRE</div>
-        <div class="cargo-line"><strong></strong></div>
-        <div class="cargo-line">Cargo: &nbsp;</div>
-        <div class="cargo-line">Gerencia</div>
+      <div class="fb">
+        <div class="n">María Nelly Espinoza</div>
+        <div>DNI: 42646732</div>
+        <div class="r"><b>Gerencia</b></div>
       </div>
     </div>
-    <div style="text-align:center;margin-top:30px">
-      <button class="btn-print" onclick="window.print()" style="padding:10px 28px;background:#1a4d3e;color:#fff;border:none;border-radius:6px;font-size:12pt;cursor:pointer;font-weight:bold">🖨️ IMPRIMIR</button>
-    </div>
+    <button class="btn-print" onclick="window.print()">🖨️ IMPRIMIR</button>
     </body></html>`);
     w.document.close();
   }
