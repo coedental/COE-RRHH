@@ -23,6 +23,16 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fafafa;color:#1a1a1a}
 .stat{display:flex;align-items:center;gap:5px;padding:3px 10px;border-radius:7px}
 .sn{font-weight:800;font-size:16px}.sl{font-size:10px}
 .container{max-width:1100px;margin:0 auto;padding:16px 14px}
+html.ancho-completo .container{max-width:none;padding:18px 32px}
+html.ancho-completo .grid{grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px}
+html.tema-oscuro{filter:invert(1) hue-rotate(180deg);background:#fafafa}
+html.tema-oscuro img,html.tema-oscuro video{filter:invert(1) hue-rotate(180deg)}
+.vista-panel{position:absolute;right:0;top:calc(100% + 8px);background:#fff;border:1.5px solid #ddd;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:14px 16px;width:280px;z-index:200}
+.vista-panel label{display:block;font-size:10px;font-weight:700;color:#999;text-transform:uppercase;margin:10px 0 4px}
+.vista-panel label:first-child{margin-top:0}
+.vista-opts{display:flex;gap:5px;flex-wrap:wrap}
+.vista-opts button{padding:6px 11px;border-radius:7px;border:1.5px solid #ddd;background:#fff;font-size:12px;font-weight:600;cursor:pointer;color:#555}
+.vista-opts button.on{background:#f5c4b0;border-color:#f0a888;color:#7a3520}
 .search-row{display:flex;gap:7px;margin-bottom:12px;flex-wrap:wrap}
 .search-row input,.search-row select{padding:8px 12px;border-radius:8px;border:1.5px solid #ddd;font-size:13px;outline:none;background:#fff}
 .search-row input{flex:1;min-width:150px}
@@ -494,6 +504,19 @@ function App(){
   const [vacaciones,setVacaciones]=useState({}); // {emp_id: [{id,tipo,fechaInicio,fechaFin,dias,motivo,estado,obs}]}
   const [vacYear,setVacYear]=useState(new Date().getFullYear());
   const [editId,setEditId]=useState(null);
+  const [ui,setUi]=useState(()=>{try{return {zoom:'auto',ancho:'completo',tema:'claro',...JSON.parse(localStorage.getItem('coe_ui')||'{}')};}catch(e){return {zoom:'auto',ancho:'completo',tema:'claro'};}});
+  const [showVista,setShowVista]=useState(false);
+  const [win,setWin]=useState({w:window.innerWidth,h:window.innerHeight});
+  useEffect(()=>{const f=()=>setWin({w:window.innerWidth,h:window.innerHeight});window.addEventListener('resize',f);return()=>window.removeEventListener('resize',f);},[]);
+  const zf=ui.zoom==='auto'?Math.min(1.6,Math.max(1,Math.round(win.w/1700*20)/20)):(parseFloat(ui.zoom)||1);
+  useEffect(()=>{
+    const h=document.documentElement;
+    h.style.zoom=zf;
+    h.classList.toggle('ancho-completo',ui.ancho==='completo');
+    h.classList.toggle('tema-oscuro',ui.tema==='oscuro');
+    try{localStorage.setItem('coe_ui',JSON.stringify(ui));}catch(e){}
+  },[zf,ui]);
+  const setUiK=(k,v)=>setUi(u=>({...u,[k]:v}));
   const [resEmp,setResEmp]=useState('Todas');
   const [resOrden,setResOrden]=useState('nombre');
   const [resBusca,setResBusca]=useState('');
@@ -1070,6 +1093,26 @@ function App(){
           📎 Adjuntar PDFs en lote
           <input type="file" multiple accept=".pdf,application/pdf" style={{display:'none'}} onChange={e=>{const fl=Array.from(e.target.files);e.target.value='';adjuntarLote(fl);}}/>
         </label>
+        <div style={{position:'relative'}}>
+          <button className="tab" onClick={()=>setShowVista(x=>!x)} style={{background:showVista?'#d9c8f5':'#efe7fb',color:'#4a2a7a'}} title="Tamaño, ancho y tema de la pantalla">🎨 Vista</button>
+          {showVista&&<div className="vista-panel">
+            <label>Tamaño de pantalla</label>
+            <div className="vista-opts">
+              {[['auto','Automático'],['1','Normal'],['1.25','Grande'],['1.5','Muy grande'],['1.75','Extra']].map(o=><button key={o[0]} className={ui.zoom===o[0]?'on':''} onClick={()=>setUiK('zoom',o[0])}>{o[1]}</button>)}
+            </div>
+            <label>Ancho</label>
+            <div className="vista-opts">
+              <button className={ui.ancho==='completo'?'on':''} onClick={()=>setUiK('ancho','completo')}>Pantalla completa</button>
+              <button className={ui.ancho==='centrado'?'on':''} onClick={()=>setUiK('ancho','centrado')}>Centrado</button>
+            </div>
+            <label>Tema</label>
+            <div className="vista-opts">
+              <button className={ui.tema==='claro'?'on':''} onClick={()=>setUiK('tema','claro')}>☀️ Claro</button>
+              <button className={ui.tema==='oscuro'?'on':''} onClick={()=>setUiK('tema','oscuro')}>🌙 Oscuro</button>
+            </div>
+            <div style={{fontSize:10,color:'#999',marginTop:10}}>Se guarda en esta PC. Zoom actual: {Math.round(zf*100)}%</div>
+          </div>}
+        </div>
         <button className="tab" onClick={()=>{}} title="Supabase conectado" style={{background:'#c0e8da',color:'#2a7a62'}}>
           🟢 Sync
         </button>
@@ -1387,7 +1430,7 @@ function App(){
           {card(adelant?'#fde8df':'#f5f5f5',adelant?'#b85c3a':'#555',adelant,'Con días adelantados')}
           {card(acumAlto?'#ffe9b8':'#f5f5f5',acumAlto?'#7a5200':'#555',acumAlto,'Con 15 días o más pendientes')}
         </div>
-        <div style={{overflow:'auto',maxHeight:'calc(100vh - 250px)',background:'#fff',border:'1.5px solid #e5e5e5',borderRadius:10}}>
+        <div style={{overflow:'auto',maxHeight:Math.max(260,Math.floor(win.h/zf-270)),background:'#fff',border:'1.5px solid #e5e5e5',borderRadius:10}}>
           <table style={{width:'100%',borderCollapse:'separate',borderSpacing:0}}>
             <thead><tr>
               <th style={th}>Colaborador</th><th style={th}>Empresa</th><th style={{...th,textAlign:'center'}}>Propios</th><th style={{...th,textAlign:'center'}}>Acumulado anterior</th><th style={{...th,textAlign:'center'}}>Disponible</th><th style={{...th,textAlign:'center'}}>Tomadas</th><th style={{...th,textAlign:'center'}}>Le quedan</th><th style={{...th,textAlign:'center'}}>Permisos (h)</th><th style={th}>Última vacación</th>
