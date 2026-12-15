@@ -639,6 +639,22 @@ function App(){
     return Math.max(0,Math.round((d2-d1)/(1000*60*60*24))+1);
   }
 
+  function saldoPara(empId,vac){
+    if(vac.tipo!=='Vacaciones')return null;
+    const lista=vacaciones[empId]||[];
+    const yrOf=v=>v.anio?String(v.anio):String(v.fechaInicio||'').slice(0,4);
+    const y=parseInt(vac.anio||String(vac.fechaInicio||'').slice(0,4),10);
+    if(!y)return null;
+    const baseOf=a=>{const r=lista.find(v=>v.tipo==='Saldo inicial'&&yrOf(v)===String(a));return r?(parseFloat(r.dias)||0):15;};
+    const takenOf=a=>lista.filter(v=>v.tipo==='Vacaciones'&&yrOf(v)===String(a)).reduce((t,v)=>t+(parseFloat(v.dias)||0),0);
+    let arr=0;for(let a=2026;a<y;a++){arr=baseOf(a)+arr-takenOf(a);}
+    const inicial=baseOf(y)+arr;
+    const antes=lista.filter(v=>v.tipo==='Vacaciones'&&yrOf(v)===String(y)&&String(v.id)!==String(vac.id)&&(String(v.fechaInicio||'')<String(vac.fechaInicio||'')||(String(v.fechaInicio||'')===String(vac.fechaInicio||'')&&Number(v.id)<Number(vac.id||Infinity)))).reduce((t,v)=>t+(parseFloat(v.dias)||0),0);
+    const esta=parseFloat(vac.dias)||0;
+    const r2=n=>Math.round(n*100)/100;
+    return {anio:y,inicial:r2(inicial),antes:r2(antes),esta:r2(esta),quedan:r2(inicial-antes-esta)};
+  }
+
   function imprimirSolicitud(emp,vac){
     const w=window.open('','_blank');
     const MES=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
@@ -656,6 +672,7 @@ function App(){
     const fmt=v=>{const d=parseF(v);return d?fechaLarga(d):(v&&v!=='-'?String(v):'');};
     const hoy=fechaLarga(new Date(Date.UTC(new Date().getFullYear(),new Date().getMonth(),new Date().getDate())));
     const fi=fmt(vac.fechaInicio), ff=fmt(vac.fechaFin);
+    const sd=saldoPara(emp.id,vac);
     const fing=fmt(emp.fIngreso)||fmt(emp.inicioContrato)||'';
     const anioCorresp=vac.anio||(parseF(vac.fechaInicio)?parseF(vac.fechaInicio).getUTCFullYear():'');
     const esVac=(vac.tipo||'')==='Vacaciones';
@@ -715,6 +732,13 @@ function App(){
       <tr><td class="l" style="text-align:center">Desde</td><td class="l" style="text-align:center">Hasta</td><td class="l" style="text-align:center">Reintegro</td></tr>
       <tr><td style="text-align:center;height:34px" class="big">${esc(fi)}</td><td style="text-align:center" class="big">${esc(ff)}</td><td style="text-align:center" class="big">${vac.tipo==='Permiso por horas'?'&nbsp;':esc(fmt(vac.reintegro||reintegroAuto(String(vac.fechaFin||''))))}</td></tr>
     </table>
+
+    ${sd?`<div class="sec">SALDO DE VACACIONES ${sd.anio}</div>
+    <table>
+      <colgroup><col style="width:25%"><col style="width:25%"><col style="width:25%"><col style="width:25%"></colgroup>
+      <tr><td class="l" style="text-align:center;font-size:9pt">Días que le corresponden</td><td class="l" style="text-align:center;font-size:9pt">Ya tomados antes</td><td class="l" style="text-align:center;font-size:9pt">Esta solicitud</td><td class="l" style="text-align:center;font-size:9pt">LE QUEDAN</td></tr>
+      <tr style="height:40px"><td class="big" style="text-align:center">${sd.inicial}</td><td class="big" style="text-align:center">${sd.antes}</td><td class="big" style="text-align:center">${sd.esta}</td><td class="big" style="text-align:center;font-size:16pt;font-weight:900">${sd.quedan<0?sd.quedan+' (adelantadas)':sd.quedan}</td></tr>
+    </table>`:''}
 
     <div class="sec">ACTIVIDADES PENDIENTES A TENER EN CUENTA DURANTE SU AUSENCIA</div>
     <table>
